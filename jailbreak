@@ -1,0 +1,341 @@
+local MAX_DISTANCE = 300
+local UPDATE_INTERVAL = 0.05
+local AIM_SMOOTHNESS = 0
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+local aimbotEnabled = false
+local currentTarget = nil
+local targetMode = "NPC"
+
+local bestTarget = nil
+local targets = {}  -- model -> true
+
+------------------------------------------------
+-- UI
+------------------------------------------------
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimbotMenu"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = game:GetService("CoreGui")
+
+local Frame = Instance.new("Frame")
+Frame.Parent = ScreenGui
+Frame.Size = UDim2.new(0,150,0,160)
+Frame.Position = UDim2.new(0.5,-75,0.5,-80)
+Frame.BackgroundColor3 = Color3.fromRGB(25,25,25)
+Frame.BorderSizePixel = 0
+Instance.new("UICorner", Frame)
+
+local DragButton = Instance.new("TextButton")
+DragButton.Parent = Frame
+DragButton.Size = UDim2.new(1,0,0,22)
+DragButton.BackgroundTransparency = 1
+DragButton.Text = "Aimbot Menu"
+DragButton.TextColor3 = Color3.new(1,1,1)
+DragButton.Font = Enum.Font.SourceSansBold
+DragButton.TextSize = 16
+DragButton.AutoButtonColor = false
+
+local NPCButton = Instance.new("TextButton")
+NPCButton.Parent = Frame
+NPCButton.Size = UDim2.new(0.8,0,0,28)
+NPCButton.Position = UDim2.new(0.1,0,0,24)
+NPCButton.Text = "NPC MODE"
+NPCButton.BackgroundColor3 = Color3.fromRGB(0,170,0)
+NPCButton.TextColor3 = Color3.new(1,1,1)
+NPCButton.Font = Enum.Font.SourceSansBold
+NPCButton.TextSize = 16
+Instance.new("UICorner", NPCButton)
+
+local PlayerFilterButton = Instance.new("TextButton")
+PlayerFilterButton.Parent = Frame
+PlayerFilterButton.Size = UDim2.new(0.8,0,0,28)
+PlayerFilterButton.Position = UDim2.new(0.1,0,0,55)
+PlayerFilterButton.Text = "ALL PLAYERS"
+PlayerFilterButton.BackgroundColor3 = Color3.fromRGB(40,40,40)
+PlayerFilterButton.TextColor3 = Color3.new(1,1,1)
+PlayerFilterButton.Font = Enum.Font.SourceSansBold
+PlayerFilterButton.TextSize = 14
+Instance.new("UICorner", PlayerFilterButton)
+
+local ToggleButton = Instance.new("TextButton")
+ToggleButton.Parent = Frame
+ToggleButton.Size = UDim2.new(0.8,0,0,28)
+ToggleButton.Position = UDim2.new(0.1,0,0,86)
+ToggleButton.Text = "OFF"
+ToggleButton.BackgroundColor3 = Color3.fromRGB(170,0,0)
+ToggleButton.TextColor3 = Color3.new(1,1,1)
+ToggleButton.Font = Enum.Font.SourceSansBold
+ToggleButton.TextSize = 16
+Instance.new("UICorner", ToggleButton)
+
+local function updateButtons()
+	if targetMode == "NPC" then
+		NPCButton.BackgroundColor3 = Color3.fromRGB(0,170,0)
+		PlayerFilterButton.BackgroundColor3 = Color3.fromRGB(40,40,40)
+	else
+		NPCButton.BackgroundColor3 = Color3.fromRGB(40,40,40)
+		if targetMode == "Players" then
+			PlayerFilterButton.BackgroundColor3 = Color3.fromRGB(0,150,255)
+			PlayerFilterButton.Text = "ALL PLAYERS"
+		elseif targetMode == "Teammates" then
+			PlayerFilterButton.BackgroundColor3 = Color3.fromRGB(0,170,0)
+			PlayerFilterButton.Text = "TEAMMATES"
+		elseif targetMode == "Enemies" then
+			PlayerFilterButton.BackgroundColor3 = Color3.fromRGB(255,50,50)
+			PlayerFilterButton.Text = "ENEMIES"
+		end
+	end
+	if aimbotEnabled then
+		ToggleButton.Text = "ON"
+		ToggleButton.BackgroundColor3 = Color3.fromRGB(0,170,0)
+	else
+		ToggleButton.Text = "OFF"
+		ToggleButton.BackgroundColor3 = Color3.fromRGB(170,0,0)
+	end
+end
+
+NPCButton.MouseButton1Click:Connect(function()
+	targetMode = "NPC"
+	currentTarget = nil
+	updateButtons()
+end)
+
+PlayerFilterButton.MouseButton1Click:Connect(function()
+	if targetMode == "NPC" then targetMode = "Players"
+	elseif targetMode == "Players" then targetMode = "Teammates"
+	elseif targetMode == "Teammates" then targetMode = "Enemies"
+	elseif targetMode == "Enemies" then targetMode = "Players"
+	end
+	currentTarget = nil
+	updateButtons()
+end)
+
+ToggleButton.MouseButton1Click:Connect(function()
+	aimbotEnabled = not aimbotEnabled
+	if not aimbotEnabled then currentTarget = nil end
+	updateButtons()
+end)
+
+updateButtons()
+
+------------------------------------------------
+-- Перетаскивание меню
+------------------------------------------------
+local isDragging = false
+local dragStartInputPos = Vector2.zero
+local dragStartFramePos = Vector2.zero
+
+UIS.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	local inputType = input.UserInputType
+	if inputType ~= Enum.UserInputType.MouseButton1 and
+		inputType ~= Enum.UserInputType.MouseButton3 and
+		inputType ~= Enum.UserInputType.Touch then return end
+
+	local objects = ScreenGui:GetGuiObjectsAtPosition(input.Position.X, input.Position.Y)
+	local clickedGui = nil
+	for _, obj in ipairs(objects) do
+		if obj:IsA("GuiButton") then clickedGui = obj; break end
+	end
+	if clickedGui and clickedGui:IsDescendantOf(Frame) then
+		if clickedGui == DragButton then
+			isDragging = true
+			dragStartInputPos = input.Position
+			dragStartFramePos = Frame.AbsolutePosition
+		end
+		return
+	end
+
+	if inputType == Enum.UserInputType.MouseButton1 then
+		aimbotEnabled = true
+		updateButtons()
+	elseif inputType == Enum.UserInputType.MouseButton3 then
+		aimbotEnabled = false
+		currentTarget = nil
+		updateButtons()
+	end
+end)
+
+UIS.InputChanged:Connect(function(input)
+	if not isDragging then return end
+	if input.UserInputType == Enum.UserInputType.MouseMovement or
+		input.UserInputType == Enum.UserInputType.Touch then
+		local delta = input.Position - dragStartInputPos
+		Frame.Position = UDim2.new(0, dragStartFramePos.X + delta.X, 0, dragStartFramePos.Y + delta.Y)
+	end
+end)
+
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or
+		input.UserInputType == Enum.UserInputType.Touch then
+		isDragging = false
+	end
+end)
+
+------------------------------------------------
+-- Добавление / удаление целей
+------------------------------------------------
+local function addCharacter(model)
+	if not model:IsA("Model") then return end
+	if model == LocalPlayer.Character then return end
+	if targets[model] then return end
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+	targets[model] = true
+end
+
+local function removeCharacter(model)
+	targets[model] = nil
+end
+
+-- Стартовый скан
+task.wait(1)
+for _, obj in ipairs(workspace:GetDescendants()) do
+	addCharacter(obj)
+end
+
+workspace.DescendantAdded:Connect(addCharacter)
+workspace.DescendantRemoving:Connect(removeCharacter)
+
+-- При возрождении персонажа сбрасываем цель
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.5)
+	currentTarget = nil
+end)
+
+------------------------------------------------
+-- Получение части для прицеливания
+------------------------------------------------
+local function getTargetPart(model)
+	return model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+end
+
+------------------------------------------------
+-- Поиск цели (NPC: от меньшего роста к большему)
+------------------------------------------------
+local function updateBestTarget()
+	bestTarget = nil
+	local character = LocalPlayer.Character
+	if not character then return end
+	local localRoot = character:FindFirstChild("HumanoidRootPart")
+	if not localRoot then return end
+
+	local localTeam = LocalPlayer.Team
+
+	if targetMode == "NPC" then
+		-- Сортируем по реальному росту модели (bounding box): чем меньше рост, тем приоритетнее
+		local bestHeight = math.huge
+		for model, _ in pairs(targets) do
+			if not model or not model.Parent then
+				targets[model] = nil
+				continue
+			end
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			if not humanoid or humanoid.Health <= 0 then
+				targets[model] = nil
+				continue
+			end
+			-- Пропускаем игроков в режиме NPC
+			if Players:GetPlayerFromCharacter(model) then continue end
+
+			local targetPart = getTargetPart(model)
+			if not targetPart then continue end
+
+			-- Проверка дистанции (чтобы не целиться в бесконечно далёких)
+			local root = model:FindFirstChild("HumanoidRootPart") or targetPart
+			local dist = (localRoot.Position - root.Position).Magnitude
+			if dist > MAX_DISTANCE then continue end
+
+			-- Реальная высота персонажа (размер ограничивающей рамки)
+			local height = model:GetExtentsSize().Y
+			if height <= 0 then continue end -- игнорируем некорректные модели
+
+			if height < bestHeight then
+				bestHeight = height
+				bestTarget = targetPart
+			end
+		end
+	else
+		-- Остальные режимы: ближайшая цель
+		local closestDist = MAX_DISTANCE
+		for model, _ in pairs(targets) do
+			if not model or not model.Parent then
+				targets[model] = nil
+				continue
+			end
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			if not humanoid or humanoid.Health <= 0 then
+				targets[model] = nil
+				continue
+			end
+			local targetPart = getTargetPart(model)
+			if not targetPart then continue end
+
+			local player = Players:GetPlayerFromCharacter(model)
+			local isPlayer = player ~= nil
+
+			if targetMode == "Players" then
+				if not isPlayer then continue end
+			elseif targetMode == "Teammates" then
+				if not isPlayer then continue end
+				if not localTeam or player.Team ~= localTeam then continue end
+			elseif targetMode == "Enemies" then
+				if not isPlayer then continue end
+				if localTeam and player.Team == localTeam then continue end
+			end
+
+			local dist = (localRoot.Position - targetPart.Position).Magnitude
+			if dist < closestDist then
+				closestDist = dist
+				bestTarget = targetPart
+			end
+		end
+	end
+end
+
+------------------------------------------------
+-- Обновление цели с интервалом
+------------------------------------------------
+task.spawn(function()
+	while true do
+		updateBestTarget()
+		task.wait(UPDATE_INTERVAL)
+	end
+end)
+
+------------------------------------------------
+-- Aimbot (каждый кадр)
+------------------------------------------------
+RunService.RenderStepped:Connect(function()
+	if not aimbotEnabled then
+		currentTarget = nil
+		return
+	end
+
+	if currentTarget and currentTarget.Parent then
+		local humanoid = currentTarget.Parent:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then
+			currentTarget = nil
+		end
+	else
+		currentTarget = nil
+	end
+
+	if not currentTarget then
+		currentTarget = bestTarget
+	end
+
+	if currentTarget then
+		local camera = workspace.CurrentCamera
+		if not camera then return end
+
+		local camPos = camera.CFrame.Position
+		local targetPos = currentTarget.Position
+		camera.CFrame = CFrame.lookAt(camPos, targetPos)
+	end
+end)
